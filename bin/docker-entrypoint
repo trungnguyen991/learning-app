@@ -1,0 +1,46 @@
+#!/bin/bash
+set -e
+
+# Enable jemalloc for reduced memory usage and latency (production only)
+if [ "$RAILS_ENV" = "production" ] && [ -z "${LD_PRELOAD+x}" ]; then
+    LD_PRELOAD=$(find /usr/lib -name libjemalloc.so.2 -print -quit)
+    export LD_PRELOAD
+fi
+
+# Wait for MySQL to be ready
+wait_for_db() {
+    echo "Waiting for database..."
+    local max_attempts=30
+    local attempt=1
+
+    while [ $attempt -le $max_attempts ]; do
+        if mysqladmin ping -h"${DB_HOST:-db}" -P"${DB_PORT:-3306}" -u"${DB_USERNAME:-root}" -p"${DB_PASSWORD:-password}" --silent 2>/dev/null; then
+            echo "Database is ready!"
+            return 0
+        fi
+        echo "Waiting for database... ($attempt/$max_attempts)"
+        sleep 2
+        attempt=$((attempt + 1))
+    done
+
+    echo "ERROR: Database not available after $max_attempts attempts"
+    exit 1
+}
+
+# Prepare database (create + migrate + seed if needed)
+prepare_db() {
+    echo "Preparing database..."
+    bundle exec rails db:prepare
+    echo "Database ready!"
+}
+
+# Remove stale server PID file
+rm -f tmp/pids/server.pid
+
+# If running the rails server, wait for DB and prepare it
+if [ "${1}" = "./bin/rails" ] && [ "${2}" = "server" ]; then
+    wait_for_db
+    prepare_db
+fi
+
+exec "${@}"
